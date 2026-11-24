@@ -562,6 +562,12 @@ async def check_webrtc():
     assert await turn("नौ आठ चार", "नौ आठ चार पाँच") == ["conversation.item.create", "response.create"]  # digits: words first
     assert await turn("एक दिसंबर को स्लॉट", "एक दिसंबर को स्लॉट?") == ["conversation.item.create", "response.create"]  # a date too
     assert await turn("", "") == []                                                                # noise: no reply
+    first.cut = True                                    # noise cut the desk off mid-reply: it says it again, no dead air
+    assert await turn("", "") == ["conversation.item.create", "response.create"] and not first.cut
+    first.cut = True
+    assert await turn("", "") == ["conversation.item.create", "response.create"]                  # twice at most
+    first.cut = True
+    assert await turn("", "") == []                                                    # an echo loop stops there
     assert await turn("", ..., wait=0.3) == ["response.create"]                                    # no transcript: reply anyway
 
     port, up = 8785, 8786

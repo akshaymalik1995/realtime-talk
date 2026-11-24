@@ -125,6 +125,8 @@ class TranscriptFirst:
 
     def __init__(self, ws, wait_s: float = 2.0):
         self.ws, self.wait_s, self.fallback, self.partial = ws, wait_s, None, ""
+        self.cut = False  # the engine sets it when the caller's sound cancelled the reply being spoken
+        self.repeats = 0  # replies said again in a row after noise (an echoing speaker could cut every one)
 
     def started(self):
         self.partial = ""
@@ -161,7 +163,14 @@ class TranscriptFirst:
             await send(self.ws, _message("system", f"Transcript of the caller's last words (use it for exact numbers "
                                                    f"and spellings): {spoken_digits(text)}"))
         if text or text is None:
+            self.repeats = 0
             await send(self.ws, {"type": "response.create"})
+        elif self.cut and self.repeats < 2:  # no words, yet it stopped the desk mid-reply (echo, a cough): again
+            self.repeats += 1
+            await send(self.ws, _message("system", "That was noise, not the caller: your reply was cut off. "
+                                                   "Say it again from the start of the sentence that was cut."))
+            await send(self.ws, {"type": "response.create"})
+        self.cut = False
 
 
 def greet(text: str) -> dict:
@@ -276,6 +285,8 @@ async def converse(ws, chunks, speaker, seconds: float, run_tool=None, filler_pc
             elif kind == "response.done":
                 responding = in_response = False
                 note(kind, e["response"]["status"])
+                if first:
+                    first.cut = e["response"]["status"] == "cancelled"
                 if run_tool:
                     for name, args, out in await answer_tool_calls(ws, e["response"], run_tool):
                         note("tool_call", f"{name}({' '.join(args.split())}) -> {json.dumps(out)}")

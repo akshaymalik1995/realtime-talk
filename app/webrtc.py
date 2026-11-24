@@ -165,6 +165,8 @@ async def converse(s, key, offers: asyncio.Queue, send_answer, chunks, seconds: 
                             note("model_said", e["transcript"])
                         elif kind == "response.done":
                             note(kind, e["response"]["status"])
+                            if first:
+                                first.cut = e["response"]["status"] == "cancelled"  # stopped by the caller's sound
                             for name, args, out in await realtime.answer_tool_calls(ws, e["response"], run_tool):
                                 note("tool_call", f"{name}({' '.join(args.split())}) -> {json.dumps(out)}")
                     return
