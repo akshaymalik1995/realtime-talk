@@ -43,7 +43,7 @@ def statements(h: int) -> dict:
         "hours": "SELECT start_time, end_time, duration_minutes FROM doctor_availability WHERE doctor_id=%s AND day=%s",
         "day_appointments": f"SELECT {WHEN.format('')}, appointment_status, notes FROM Appointments WHERE doctor_id=%s "
                             f"AND appointment_status!='cancelled' AND DATE(appointment_date)=%s",
-        "same_day": f"SELECT {WHEN.format('')} FROM Appointments WHERE patient_id=%s AND doctor_id=%s "
+        "same_day": f"SELECT {WHEN.format('')}, appointment_id FROM Appointments WHERE patient_id=%s AND doctor_id=%s "
                     f"AND appointment_status='scheduled' AND DATE(appointment_date)=%s",
         "book": f"INSERT INTO Appointments (patient_id, doctor_id, hospital_id, appointment_date, appointment_status, "
                 f"appointment_reason) VALUES (%s, %s, {h}, %s, 'scheduled', %s)",

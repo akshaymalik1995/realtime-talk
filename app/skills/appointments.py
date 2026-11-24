@@ -12,7 +12,7 @@ def find_slots(ctx, doctor: str, date: str) -> dict:
         doctor: doctor's name or specialty in English letters, like Kapoor or pediatrician
         date: YYYY-MM-DD
     """
-    return rules.find_slots(ctx.store, doctor, date, ctx.now())
+    return rules.find_slots(ctx.store, doctor, date, ctx.now(), patient_id=ctx.patient and ctx.patient["id"])
 
 
 @skill(needs_patient=True)

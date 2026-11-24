@@ -143,7 +143,13 @@ def _next_open(c, sql, doc: dict, day: date, now: datetime, within: int = 30) ->
     return None
 
 
-def find_slots(store, doctor: str, day_s: str, now: datetime | None = None) -> dict:
+def _theirs(c, sql, patient_id: int, doc: dict, day: date) -> dict | None:
+    """The caller's own appointment with this doctor that day (the clinic allows one per doctor per day)."""
+    row = c.execute(sql["same_day"], (patient_id, doc["id"], day.isoformat())).fetchone()
+    return {"appointment_id": row[1], "time": fmt_time(parse_time(row[0][11:16]))} if row else None
+
+
+def find_slots(store, doctor: str, day_s: str, now: datetime | None = None, patient_id: int | None = None) -> dict:
     now = now or datetime.now()
     day = parse_day(day_s)
     if not day:
@@ -154,15 +160,21 @@ def find_slots(store, doctor: str, day_s: str, now: datetime | None = None) -> d
             return problem
         s = _slots(c, store.SQL, doc, day, now)
         later = None if s.get("free") else _next_open(c, store.SQL, doc, day, now)
+        mine = _theirs(c, store.SQL, patient_id, doc, day) if patient_id else None
     offer = {"next_open": later, "next": "Say so, then offer next_open: its date and its times."} if later else {}
     if "closed" in s:
         return {"status": "closed", "doctor": doc["name"], "date": fmt_day(day), "problem": s["closed"], **offer}
     if not s["free"]:
         return {"status": "full", "doctor": doc["name"], "date": fmt_day(day), "problem": "no free time that day", **offer}
-    return {"status": "ok", "doctor": doc["name"], "specialty": doc["specialty"], "date": fmt_day(day),
-            "free": [fmt_time(m) for m in s["free"]], "free_count": len(s["free"]),
-            "next": "Say the date (weekday and day) with the times. If the caller already asked for a time that is "
-                    "in free, confirm that one; otherwise offer two or three free times. Never read the whole list."}
+    out = {"status": "ok", "doctor": doc["name"], "specialty": doc["specialty"], "date": fmt_day(day),
+           "free": [fmt_time(m) for m in s["free"]], "free_count": len(s["free"]),
+           "next": "Say the date (weekday and day) with the times. If the caller already asked for a time that is "
+                   "in free, confirm that one; otherwise offer two or three free times. Never read the whole list."}
+    if mine:  # a second time that day can only replace it: say so before offering any
+        out["your_appointment"] = mine
+        out["next"] = (f"First tell them they already have {mine['time']} with {doc['name']} that day, and only one "
+                       "is allowed per doctor per day: another time means moving it. " + out["next"])
+    return out
 
 
 def book(store, patient_id: int, doctor: str, day_s: str, time_s: str, reason: str,
@@ -185,10 +197,13 @@ def book(store, patient_id: int, doctor: str, day_s: str, time_s: str, reason: s
         if minutes not in s["free"]:
             return {"status": "slot_unavailable", "problem": f"{fmt_time(minutes)} is not free",
                     "free": [fmt_time(m) for m in s["free"]][:6]}
-        same = c.execute(store.SQL["same_day"], (patient_id, doc["id"], day.isoformat())).fetchone()
-        if same:
-            return {"status": "already_booked",
-                    "problem": f"already booked with {doc['name']} that day at {fmt_time(parse_time(same[0][11:16]))}"}
+        if mine := _theirs(c, store.SQL, patient_id, doc, day):  # the slot is free; the caller has one that day
+            return {"status": "already_booked", "your_appointment": mine,
+                    "problem": f"the caller already has {mine['time']} with {doc['name']} that day; "
+                               f"only one appointment per doctor per day",
+                    "next": f"Tell them they already have {mine['time']} that day (the time they asked for is free). "
+                            f"Ask whether to keep it or move it; to move it, call cancel_appointment with "
+                            f"appointment_id {mine['appointment_id']}, then book_appointment for the new time."}
         h, m = divmod(minutes, 60)
         appt = c.execute(store.SQL["book"], (patient_id, doc["id"], f"{day} {h:02d}:{m:02d}:00", reason)).lastrowid
     return {"status": "booked", "appointment_id": appt, "doctor": doc["name"], "date": fmt_day(day),
@@ -247,7 +262,12 @@ if __name__ == "__main__":  # self-check: python -m app.domain.appointments
         assert book(db_, 3, "Kapoor", f"{tue}", "10:15", "", now)["status"] == "need_reason"
         ok = book(db_, 3, "Kapoor", f"{tue}", "10:15", "checkup", now)
         assert ok["status"] == "booked" and ok["time"] == "10:15 AM"
-        assert book(db_, 3, "Kapoor", f"{tue}", "11:00 AM", "again", now)["status"] == "already_booked"
+        again = book(db_, 3, "Kapoor", f"{tue}", "11:00 AM", "again", now)  # one per doctor per day: say why
+        assert again["status"] == "already_booked" and again["your_appointment"] == {
+            "appointment_id": ok["appointment_id"], "time": "10:15 AM"} and "cancel_appointment" in again["next"], again
+        heads_up = find_slots(db_, "Kapoor", f"{tue}", now, patient_id=3)       # told before any time is offered
+        assert heads_up["your_appointment"]["time"] == "10:15 AM" and "already" in heads_up["next"], heads_up
+        assert "your_appointment" not in find_slots(db_, "Kapoor", f"{tue}", now, patient_id=2)
         assert book(db_, 1, "Kapoor", f"{tue}", "10:15 AM", "x", now)["status"] == "slot_unavailable"  # Vikram has it
         assert [a["time"] for a in upcoming(db_, 3, now)] == ["10:15 AM"]              # his cancelled seed isn't listed
         assert cancel(db_, 1, ok["appointment_id"], now)["status"] == "not_found"       # Asha can't cancel Vikram's

@@ -73,7 +73,7 @@ class Sqlite:
                  "ORDER BY start_time",
         "day_appointments": "SELECT appointment_date, status, notes FROM Appointment WHERE doctor_id=? "
                             "AND status!='cancelled' AND substr(appointment_date, 1, 10)=?",
-        "same_day": "SELECT appointment_date FROM Appointment WHERE patient_id=? AND doctor_id=? AND status='scheduled' "
+        "same_day": "SELECT appointment_date, Appointment_ID FROM Appointment WHERE patient_id=? AND doctor_id=? AND status='scheduled' "
                     "AND substr(appointment_date, 1, 10)=?",
         "book": "INSERT INTO Appointment (patient_id, doctor_id, appointment_date, status, reason) "
                 "VALUES (?, ?, ?, 'scheduled', ?)",
