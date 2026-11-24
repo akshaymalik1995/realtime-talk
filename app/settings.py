@@ -119,7 +119,12 @@ class Agent:
     toolsets: tuple                 # skill modules (app/skills/<name>.py) this agent may use; "*" = all
     vad: dict = field(default_factory=lambda: {"type": "server_vad", "silence_duration_ms": 500})
     filler: bool = True
-    greeting: str = ""              # said first, once the call connects ({clinic} filled in); "" = wait for the caller
+    greeting: dict = field(default_factory=dict)  # language code -> opening line, said first once the call
+                                                  # connects ({clinic} filled in); none for a language = wait for the caller
+
+
+# Languages a caller can pick before the call (code = the transcription language)
+LANGUAGES = {"en": "English", "hi": "Hindi", "ta": "Tamil"}
 
 
 @dataclass(frozen=True)
@@ -206,6 +211,8 @@ def load(path: str | Path | None = None, env: Mapping[str, str] = os.environ) ->
             raise SettingsError(f"agents.{name}.prompt: no file {s.path(a.prompt)}")
         if not a.toolsets:
             raise SettingsError(f"agents.{name}.toolsets: empty")
+        if unknown := sorted(set(a.greeting) - LANGUAGES.keys()):
+            raise SettingsError(f"agents.{name}.greeting: unknown language(s) {unknown}; known: {sorted(LANGUAGES)}")
     if s.store.backend not in ("sqlite", "docassist"):
         raise SettingsError("store.backend: sqlite or docassist")
     if s.engine.kind not in ("realtime", "webrtc", "cascade"):

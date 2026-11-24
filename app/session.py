@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -15,11 +14,10 @@ from typing import Callable
 from app import registry, store
 from app.domain import numbers
 from app.metrics import METRICS
-from app.settings import Settings, SettingsError
+from app.settings import LANGUAGES, Settings, SettingsError
 from app.verification import Otp, SimulatedSms
 
 log = logging.getLogger(__name__)
-SCRIPTS = {"Hindi": re.compile(r"[ऀ-ॿ]"), "Tamil": re.compile(r"[஀-௿]")}
 
 
 class _Strict(dict):
@@ -39,11 +37,15 @@ class Session:
     sms: object = None
     otp: Otp | None = None
     said: list = field(default_factory=list)        # the caller's latest words (transcripts), newest last
+    lang: str = ""                                  # the language picked before the call (LANGUAGES); "" = clinic's
 
     def __post_init__(self):
         if self.agent not in self.settings.agents:
             raise SettingsError(f"unknown agent '{self.agent}'")
         self.config = self.settings.agents[self.agent]
+        self.lang = self.lang or self.settings.openai.transcribe_language or "en"
+        if self.lang not in LANGUAGES:
+            raise SettingsError(f"unknown language '{self.lang}'; known: {sorted(LANGUAGES)}")
         self.store = store.open_store(self.settings)  # where patients and appointments live ([store] backend)
         self.sms = self.sms or SimulatedSms(on_send=lambda m: self.emit({"type": "sms", **m}))
         o = self.settings.otp
@@ -70,14 +72,9 @@ class Session:
                 await asyncio.wait_for(self._heard.wait(), 1.5)
         return self.said[-1] if self.said else ""
 
-    def language(self) -> str | None:
-        """The caller's language from the script of their last few utterances (None before they said anything).
-        English too: with Hindi examples in the prompt, an English caller was once asked for their code in Hindi.
-        ponytail: script only, so romanized Hindi reads as English; add a language-ID model if callers write that way."""
-        words = " ".join(self.said)
-        latin = len(re.findall(r"[A-Za-z]", words))
-        other = next((name for name, script in SCRIPTS.items() if len(script.findall(words)) > latin), None)
-        return other or ("English" if latin else None)
+    def language(self) -> str:
+        """The language the caller picked; the whole call is in it."""
+        return LANGUAGES[self.lang]
 
     def state(self) -> dict:
         """What the UI (and a reconnect) needs to know. Never the code itself."""
@@ -94,14 +91,14 @@ class Session:
         template = self.settings.path(self.config.prompt).read_text(encoding="utf-8")
         today = self.now()
         lines = "\n".join(f"- {s.name}: {s.when}" for s in self.tools.values() if s.when)
-        return template.format_map(_Strict(clinic=self.settings.clinic.name, skills=lines,
+        return template.format_map(_Strict(clinic=self.settings.clinic.name, skills=lines, language=self.language(),
                                            today=f"{today:%A} {today.day} {today:%B %Y}",
                                            calendar="; ".join(f"{d:%A} {d.day} {d:%B} = {d:%Y-%m-%d}" for d in
                                                               (today + timedelta(days=i) for i in range(1, 15))))).strip()
 
     def greeting(self) -> str:
         """The agent's opening line, or "" to let the caller speak first."""
-        return self.config.greeting.format_map(_Strict(clinic=self.settings.clinic.name)).strip()
+        return self.config.greeting.get(self.lang, "").format_map(_Strict(clinic=self.settings.clinic.name)).strip()
 
     async def run_tool(self, name: str, arguments: str) -> dict:
         """The one door from the model to our code: allowlist, the caller's own digits, then registry.call
@@ -123,8 +120,7 @@ class Session:
                 arguments = json.dumps(args)
         out = await registry.call(s, self, arguments, self.settings.skills.timeout_s) if s else \
             {"error": f"unknown tool {name!r}"}
-        if lang := self.language():  # results are English; this keeps the reply in the caller's language
-            out = {**out, "reply_in": lang}
+        out = {**out, "reply_in": self.language()}  # results are English; this keeps the reply in the caller's
         status = "error" if "error" in out else str(out.get("status", "ok"))
         METRICS.inc("tool_calls_total", skill=name if s else "unknown", status=status)
         self.emit({"type": "desk", "skill": name, "args": args if isinstance(args, dict) else {}, "result": out,

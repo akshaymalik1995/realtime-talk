@@ -51,6 +51,7 @@ def check_settings():
     for env, msg in [({"APP__SERVER__PROT": "1"}, "unknown key"), ({"APP__SERVER__PORT": '"80"'}, "expected int"),
                      ({"APP__STORE__SEED_DEMO": "1"}, "expected bool"), ({"APP__NOPE__X": "1"}, "unknown section"),
                      ({"APP__ENGINE__KIND": '"magic"'}, "engine.kind"),
+                     ({"APP__AGENTS__FRONT_DESK__GREETING": '{"fr": "Bonjour"}'}, "unknown language"),
                      ({"APP__AGENTS__X__PROMPT": '"prompts/missing.md"', "APP__AGENTS__X__TOOLSETS": '["orders"]'},
                       "no file")]:
         try:
@@ -210,7 +211,14 @@ async def check_session():
         return wrong, kept
     wrong, kept = _sync(misheard())
     assert wrong["status"] == "code_sent" and kept["status"] == "not_found", (wrong, kept)
-    assert wrong["reply_in"] == "Hindi" and kept["reply_in"] == "English", (wrong, kept)  # the caller's language
+    assert wrong["reply_in"] == kept["reply_in"] == "Hindi", (wrong, kept)  # the clinic's language when none picked
+    ta = Session(s, "front_desk", now=lambda: fixed, lang="ta")                 # picked before the call: Tamil
+    assert ta.language() == "Tamil" and "Speak Tamil only" in ta.instructions() and "வணக்கம்" in ta.greeting()
+    try:
+        Session(s, "front_desk", lang="fr")
+        raise AssertionError("unknown language accepted")
+    except settings.SettingsError:
+        pass
     print("session ok: guards, codes, the SMS cap, digits from the caller's words, the caller's language")
 
 
@@ -601,7 +609,7 @@ async def check_webrtc():
         srv = asyncio.create_task(server.run(s, ready=ready, stop=stop, app=app))
         await asyncio.wait_for(ready.wait(), 10)
         msgs = []
-        async with connect(f"ws://127.0.0.1:{port}/ws?agent=front_desk") as ws:
+        async with connect(f"ws://127.0.0.1:{port}/ws?agent=front_desk&lang=ta") as ws:  # Tamil picked
             first = json.loads(await ws.recv())
             assert first == {"type": "status", "state": "connecting", "engine": "webrtc"}, first
             await ws.send(json.dumps({"sdp": "v=0 offer"}))
@@ -631,7 +639,8 @@ async def check_webrtc():
     assert session["audio"]["input"]["transcription"]["model"], session  # captions configured
     assert session["audio"]["input"]["turn_detection"]["create_response"] is False, session  # transcript first
     assert any("9845012367" in n for n in notes), notes  # the caller's words reached the model, digits as digits
-    assert greetings and "Welcome to City Care Clinic" in greetings[0], greetings  # the desk spoke first
+    assert greetings and "City Care Clinic-க்கு வரவேற்கிறோம்" in greetings[0], greetings  # first, in Tamil
+    assert session["audio"]["input"]["transcription"]["language"] == "ta", session  # captions in Tamil too
     print("webrtc ok: offer -> call with prompt + tools, live captions, transcript to the model, answer back, tool call on the side connection, "
           "page events + SMS, greeting first, hung up on leave")
 

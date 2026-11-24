@@ -100,6 +100,14 @@
         </div>
         <span id="timer" class="text-sm font-mono tabular-nums text-muted-foreground-1"></span>
       </div>
+      <div class="mt-4 flex items-center gap-x-3">
+        <label for="lang" class="shrink-0 text-sm text-muted-foreground-1">Language</label>
+        <select id="lang" class="py-2 px-3 pe-9 block w-full bg-layer border-layer-line rounded-lg text-sm text-foreground focus:border-primary-focus focus:ring-primary-focus disabled:opacity-50 disabled:pointer-events-none">
+          <option value="hi" selected>हिन्दी</option>
+          <option value="en">English</option>
+          <option value="ta">தமிழ்</option>
+        </select>
+      </div>
       <div class="mt-4 flex w-full h-1 bg-surface-1 rounded-full overflow-hidden" role="progressbar" aria-label="Microphone level" aria-valuemin="0" aria-valuemax="100">
         <div id="level" class="rounded-full bg-primary transition-[width] duration-100" style="width:0%"></div>
       </div>
@@ -529,7 +537,8 @@ async function start() {
     if (ready && engine !== 'webrtc' && ws.readyState === WebSocket.OPEN) ws.send(data.pcm);
   };
 
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?agent=${AGENT}`);
+  $('lang').disabled = true;  // the whole call is in the language picked before it
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?agent=${AGENT}&lang=${$('lang').value}`);
   ws.binaryType = 'arraybuffer';
   ws.onmessage = onMessage;
   ws.onclose = () => { if (ws) stop(ready ? 'ended' : 'error'); };
@@ -562,6 +571,7 @@ function stop(next = 'ended') {
   engine = 'realtime';
   clearInterval(timerId);
   timerId = null;
+  $('lang').disabled = false;
   $('level').style.width = '0%';
   $('talk-sub').textContent = 'Headphones recommended';
   talkButton(false);

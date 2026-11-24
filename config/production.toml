@@ -51,4 +51,4 @@ filler_audio = "assets/filler_marin.pcm"
 prompt = "prompts/front_desk.md"
 toolsets = ["identity", "registration", "appointments", "clinic_info"]
 vad = { type = "server_vad", silence_duration_ms = 900 }
-greeting = "Namaste! Welcome to {clinic}. How may I help you?"
+greeting = { en = "Namaste! Welcome to {clinic}. How may I help you?", hi = "नमस्ते! {clinic} में आपका स्वागत है। बताइए, मैं आपकी क्या मदद कर सकती हूँ?", ta = "வணக்கம்! {clinic}-க்கு வரவேற்கிறோம். நான் உங்களுக்கு எப்படி உதவலாம்?" }

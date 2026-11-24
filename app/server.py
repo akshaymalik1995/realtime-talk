@@ -3,7 +3,7 @@
   GET /            the page (app/static/index.html)
   GET /healthz     liveness/readiness: 200 {"status": "ok", ...}, 503 while draining
   GET /metrics     Prometheus text
-  WS  /ws?agent=   a conversation with one configured agent
+  WS  /ws?agent=&lang=   a conversation with one configured agent, in the language picked (en, hi, ta)
 
 Browser mic (PCM16 24 kHz binary frames) -> here -> OpenAI; model audio back to the browser.
 The API key stays in this process. Limits: concurrent conversations, time per conversation, frame size,
@@ -11,6 +11,7 @@ browser origins. On SIGTERM/Ctrl-C: stop accepting, let running conversations fi
 """
 import asyncio
 import contextlib
+import dataclasses
 import http
 import json
 import logging
@@ -26,7 +27,7 @@ from app import cascade, providers, realtime, registry, store, webrtc
 from app.logs import session_id
 from app.metrics import METRICS
 from app.session import Session
-from app.settings import Settings, api_key
+from app.settings import LANGUAGES, Settings, api_key
 
 log = logging.getLogger(__name__)
 INDEX = Path(__file__).with_name("static") / "index.html"
@@ -106,7 +107,8 @@ class App:
         session_id.set(f"{id(browser) & 0xffffff:06x}")
         s = self.settings
         out: asyncio.Queue = asyncio.Queue()
-        agent = parse_qs(urlsplit(browser.request.path).query).get("agent", [""])[0]
+        query = parse_qs(urlsplit(browser.request.path).query)
+        agent, lang = query.get("agent", [""])[0], query.get("lang", [""])[0]
         if agent not in s.agents:  # allowlist
             await browser.send(json.dumps({"type": "error", "message": f"unknown agent '{agent}'"}))
             return
@@ -120,7 +122,10 @@ class App:
         METRICS.set("sessions_active", self.active)
         loop = asyncio.get_running_loop()
         # skills run on worker threads: hand their messages to the loop thread-safely
-        session = Session(s, agent, emit=lambda m: loop.call_soon_threadsafe(out.put_nowait, m))
+        if lang in LANGUAGES:  # the caller's pick: captions and transcripts in that language for this call
+            s = dataclasses.replace(s, openai=dataclasses.replace(s.openai, transcribe_language=lang))
+        # ponytail: the realtime engine's sessions use the startup settings (captions in the clinic's language)
+        session = Session(s, agent, emit=lambda m: loop.call_soon_threadsafe(out.put_nowait, m), lang=s.openai.transcribe_language)
         spk = BrowserSpeaker(out)
         started, opened = time.monotonic(), []
         # transcript first: the server detects turns but does not reply by itself; we ask once the words are in
